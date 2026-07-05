@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.5, user-scalable=yes" />
+  <title>Dashboard Monitoring Pintu · Smart Pintu</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box;
+        font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; }
+    body { min-height:100vh;
+           background:radial-gradient(circle at 10% 20%,#0b1e3a 0%,#030712 90%);
+           color:#f1f5f9; display:flex; flex-direction:column;
+           align-items:center; padding:1.2rem; gap:1.2rem; }
+    .dashboard { width:100%; max-width:1200px;
+      background:rgba(10,20,40,0.65); backdrop-filter:blur(12px);
+      border:1px solid rgba(148,163,184,0.15); border-radius:2.8rem;
+      padding:1.8rem 2rem 2rem;
+      box-shadow:0 30px 70px rgba(0,0,0,0.7),inset 0 0 0 1px rgba(255,255,255,0.03); }
+    .header { display:flex; flex-wrap:wrap; justify-content:space-between;
+              align-items:center; gap:1.2rem 0.8rem; margin-bottom:1.5rem; }
+    .title h1 { font-size:clamp(1.6rem,5vw,2.8rem); font-weight:700;
+      letter-spacing:-0.03em;
+      background:linear-gradient(to right,#e0f2fe,#bae6fd);
+      -webkit-background-clip:text; -webkit-text-fill-color:transparent;
+      background-clip:text; line-height:1.1; }
+    .title p { color:#94a3b8; font-size:clamp(0.8rem,1.8vw,1rem);
+               margin-top:0.2rem; -webkit-text-fill-color:#94a3b8; }
+    .header-right { display:flex; gap:0.7rem; flex-wrap:wrap; align-items:center; }
+    .mqtt-badge { display:flex; align-items:center; gap:0.6rem;
+      background:rgba(15,23,42,0.7); padding:0.5rem 1.2rem 0.5rem 1rem;
+      border-radius:60px; border:1px solid #334155; font-size:0.9rem;
+      white-space:nowrap; backdrop-filter:blur(4px);
+      box-shadow:0 4px 12px rgba(0,0,0,0.3); }
+    .dot { width:12px; height:12px; border-radius:50%; background:#facc15;
+           display:inline-block; transition:0.2s; box-shadow:0 0 8px #facc1540; }
+    .dot.online { background:#4ade80; box-shadow:0 0 16px #4ade80aa; }
+    .mqtt-badge strong { font-weight:600; color:#e2e8f0; }
+    /* Telegram config panel */
+    .tg-config { background:rgba(15,23,42,0.7); border:1px solid #0ea5e940;
+      border-radius:60px; padding:0.45rem 1.1rem; font-size:0.85rem;
+      display:flex; align-items:center; gap:0.5rem; cursor:pointer;
+      transition:0.2s; white-space:nowrap; }
+    .tg-config:hover { border-color:#0ea5e9; }
+    .tg-config .tg-dot { width:10px; height:10px; border-radius:50%;
+      background:#475569; display:inline-block; flex-shrink:0; }
+    .tg-config .tg-dot.active { background:#0ea5e9; box-shadow:0 0 10px #0ea5e9aa; }
+    /* modal */
+    .modal-overlay { display:none; position:fixed; inset:0;
+      background:rgba(0,0,0,0.75); z-index:999;
+      align-items:center; justify-content:center; }
+    .modal-overlay.open { display:flex; }
+    .modal { background:#0f172a; border:1px solid #334155; border-radius:1.5rem;
+      padding:2rem; width:min(480px, 90vw); box-shadow:0 30px 60px rgba(0,0,0,0.8); }
+    .modal h2 { color:#e0f2fe; margin-bottom:1.2rem; font-size:1.3rem; }
+    .modal label { display:block; color:#94a3b8; font-size:0.85rem;
+                   margin-bottom:0.35rem; margin-top:1rem; }
+    .modal input { width:100%; background:#1e293b; border:1px solid #334155;
+      border-radius:0.7rem; padding:0.65rem 1rem; color:#f1f5f9; font-size:0.95rem;
+      outline:none; transition:0.2s; }
+    .modal input:focus { border-color:#0ea5e9; }
+    .modal-btns { display:flex; gap:0.8rem; margin-top:1.5rem; }
+    .btn { padding:0.6rem 1.4rem; border-radius:60px; border:none;
+           cursor:pointer; font-weight:600; font-size:0.9rem; transition:0.2s; }
+    .btn-save { background:#0ea5e9; color:#fff; }
+    .btn-save:hover { background:#0284c7; }
+    .btn-test { background:#1e293b; color:#94a3b8; border:1px solid #334155; }
+    .btn-test:hover { border-color:#0ea5e9; color:#e0f2fe; }
+    .btn-cancel { background:transparent; color:#64748b;
+                  border:1px solid #334155; margin-left:auto; }
+    .modal-hint { color:#64748b; font-size:0.8rem; margin-top:0.8rem;
+                  line-height:1.5; }
+    /* grid */
+    .grid-2 { display:grid; grid-template-columns:1.4fr 1fr; gap:1.5rem; }
+    .panel { background:rgba(15,23,42,0.5); backdrop-filter:blur(8px);
+      border:1px solid rgba(148,163,184,0.12); border-radius:2rem;
+      padding:1.6rem 1.8rem; box-shadow:0 16px 40px -8px rgba(0,0,0,0.5);
+      transition:all 0.15s; }
+    .status-panel { display:flex; flex-direction:column; gap:1rem; }
+    .status-top { display:flex; flex-wrap:wrap; align-items:flex-start;
+                  justify-content:space-between; gap:1rem; }
+    .label { font-size:0.75rem; text-transform:uppercase; letter-spacing:0.12em;
+             color:#94a3b8; margin-bottom:0.3rem; font-weight:600; }
+    .status-text { font-size:clamp(2.4rem,10vw,4.2rem); font-weight:800;
+      line-height:1; letter-spacing:-0.03em; transition:0.25s; word-break:break-word; }
+    .status-box.aman .status-text  { color:#4ade80; text-shadow:0 0 30px #4ade8050; }
+    .status-box.bahaya .status-text { color:#f87171; text-shadow:0 0 40px #f8717170;
+      animation:pulseDanger 1s infinite alternate; }
+    @keyframes pulseDanger {
+      0%   { opacity:1;   text-shadow:0 0 20px #f8717180; }
+      100% { opacity:0.6; text-shadow:0 0 50px #f87171cc; }
+    }
+    .door-visual { width:110px; min-width:70px; height:150px;
+      border:6px solid #334155; border-radius:18px; background:#0b1424;
+      position:relative; box-shadow:inset 0 0 20px #00000066;
+      flex-shrink:0; transition:0.3s; }
+    .door { position:absolute; inset:8px; border-radius:14px;
+      background:linear-gradient(145deg,#475569,#1e293b);
+      transform-origin:left center;
+      transition:transform 0.45s cubic-bezier(0.23,1,0.32,1),background 0.3s;
+      box-shadow:4px 0 12px rgba(0,0,0,0.6); }
+    .door.open   { transform:perspective(600px) rotateY(-50deg);
+                   background:linear-gradient(145deg,#22c55e,#15803d); }
+    .door.danger { background:linear-gradient(145deg,#ef4444,#991b1b);
+                   transform:perspective(600px) rotateY(-50deg); }
+    .door .handle { width:12px; height:12px; background:#facc15; border-radius:40px;
+      position:absolute; right:16px; top:50%; transform:translateY(-50%);
+      box-shadow:0 0 12px #facc1580; }
+    .alert-card { background:rgba(30,41,59,0.6); border-radius:1.6rem;
+      padding:1.2rem 1.4rem; border:1px solid rgba(148,163,184,0.08); margin-top:0.2rem; }
+    .alert-title { font-weight:700; font-size:1.3rem; letter-spacing:-0.02em; }
+    .alert-desc { color:#cbd5e1; line-height:1.5; font-size:0.95rem; margin-top:0.3rem; }
+    .metric-grid { display:flex; flex-direction:column; gap:0.9rem; margin-top:0.5rem; }
+    .metric { display:flex; flex-wrap:wrap; justify-content:space-between;
+      align-items:center; background:rgba(30,41,59,0.5);
+      padding:0.7rem 1.2rem; border-radius:60px;
+      border:1px solid rgba(148,163,184,0.06); gap:0.4rem 0.8rem; }
+    .metric .label-metric { color:#94a3b8; font-size:0.9rem; font-weight:500; }
+    .metric strong { font-size:1.15rem; font-weight:700; color:#f1f5f9;
+                     display:flex; align-items:center; gap:0.3rem; }
+    .chip { padding:0.2rem 0.9rem; border-radius:40px; font-weight:700;
+      font-size:0.75rem; text-transform:uppercase; letter-spacing:0.02em;
+      background:#334155; color:#94a3b8; transition:0.2s; }
+    .chip.on  { background:#86efac; color:#052e16; }
+    .chip.off { background:#475569; color:#cbd5e1; }
+    .chip.red { background:#fca5a5; color:#450a0a; }
+    /* History log */
+    .history-panel { width:100%; max-width:1200px;
+      background:rgba(10,20,40,0.65); backdrop-filter:blur(12px);
+      border:1px solid rgba(148,163,184,0.15); border-radius:2rem;
+      padding:1.4rem 2rem; }
+    .history-header { display:flex; justify-content:space-between;
+                      align-items:center; margin-bottom:1rem; }
+    .history-header h3 { color:#e0f2fe; font-size:1.1rem; }
+    .btn-clear { background:#1e293b; border:1px solid #334155; color:#64748b;
+      border-radius:60px; padding:0.35rem 1rem; font-size:0.8rem;
+      cursor:pointer; transition:0.2s; }
+    .btn-clear:hover { border-color:#f87171; color:#f87171; }
+    .log-list { display:flex; flex-direction:column; gap:0.5rem;
+                max-height:220px; overflow-y:auto; }
+    .log-list::-webkit-scrollbar { width:4px; }
+    .log-list::-webkit-scrollbar-thumb { background:#334155; border-radius:2px; }
+    .log-item { display:flex; gap:0.8rem; align-items:center;
+      background:rgba(30,41,59,0.5); padding:0.55rem 1rem;
+      border-radius:0.8rem; font-size:0.875rem; }
+    .log-item .log-time { color:#64748b; white-space:nowrap; font-size:0.78rem;
+                          font-variant-numeric:tabular-nums; min-width:60px; }
+    .log-item .log-icon { font-size:1rem; flex-shrink:0; }
+    .log-item .log-msg  { color:#cbd5e1; flex:1; }
+    .log-item .log-tg   { font-size:0.72rem; color:#0ea5e9; white-space:nowrap; }
+    .log-empty { color:#64748b; font-size:0.9rem; text-align:center; padding:1rem; }
+    .footer { color:#64748b; font-size:0.85rem; text-align:center;
+              letter-spacing:0.01em; padding-bottom:0.5rem; }
+    @media screen and (max-width:780px) {
+      .dashboard { padding:1.2rem 1rem 1.5rem; border-radius:2rem; }
+      .grid-2 { grid-template-columns:1fr; gap:1.2rem; }
+      .door-visual { width:90px; height:130px; min-width:60px; }
+      .panel { padding:1.2rem 1rem; }
+      .history-panel { padding:1rem 1.2rem; }
+    }
+    @media screen and (max-width:460px) {
+      .header { flex-direction:column; align-items:stretch; gap:0.8rem; }
+      .header-right { flex-wrap:wrap; }
+      .status-text { font-size:2.2rem; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ── TELEGRAM CONFIG MODAL ── -->
+  <div id="tgModal" class="modal-overlay">
+    <div class="modal">
+      <h2>⚙️ Konfigurasi Notifikasi Telegram</h2>
+      <label>Bot Token (dari @BotFather)</label>
+      <input id="inputToken" type="text" placeholder="1234567890:ABCxxxxxxxxxxxxxx" />
+      <label>Chat ID (dari @userinfobot)</label>
+      <input id="inputChatId" type="text" placeholder="123456789" />
+      <p class="modal-hint">
+        Cara dapat token: Telegram → cari <strong>@BotFather</strong> → /newbot → salin token.<br>
+        Cara dapat Chat ID: Telegram → cari <strong>@userinfobot</strong> → kirim pesan apa saja → salin id.
+      </p>
+      <div class="modal-btns">
+        <button class="btn btn-save" onclick="saveTgConfig()">💾 Simpan</button>
+        <button class="btn btn-test" onclick="testTelegram()">📨 Test Kirim</button>
+        <button class="btn btn-cancel" onclick="closeTgModal()">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── MAIN DASHBOARD ── -->
+  <div class="dashboard">
+    <header class="header">
+      <div class="title">
+        <h1>🚪 Smart Pintu</h1>
+        <p>Monitoring · PIR · Servo · LED · Buzzer · MQTT · Telegram</p>
+      </div>
+      <div class="header-right">
+        <div class="mqtt-badge">
+          <span id="mqttDot" class="dot"></span>
+          <span>MQTT</span>
+          <strong id="mqttStatus">Menghubung...</strong>
+        </div>
+        <div class="tg-config" onclick="openTgModal()">
+          <span id="tgDot" class="tg-dot"></span>
+          <span>Telegram</span>
+          <strong id="tgLabel" style="color:#64748b; font-weight:600; font-size:0.85rem;">Belum diset</strong>
+        </div>
+      </div>
+    </header>
+
+    <div class="grid-2">
+      <!-- kiri: status + pintu -->
+      <div id="statusBox" class="panel status-panel status-box aman">
+        <div class="status-top">
+          <div style="flex:1; min-width:140px;">
+            <div class="label">Status keamanan</div>
+            <div id="statusText" class="status-text">MENUNGGU</div>
+          </div>
+          <div class="door-visual">
+            <div id="door" class="door"><div class="handle"></div></div>
+          </div>
+        </div>
+        <div class="alert-card">
+          <div id="alertTitle" class="alert-title">🔍 Menunggu data</div>
+          <div id="alertDesc" class="alert-desc">
+            Dashboard akan berubah otomatis saat pesan MQTT dari ESP32 diterima.
+          </div>
+        </div>
+      </div>
+
+      <!-- kanan: metrics -->
+      <div class="panel">
+        <div class="label">📊 Data perangkat</div>
+        <div class="metric-grid">
+          <div class="metric">
+            <span class="label-metric">Sensor PIR</span>
+            <strong id="pir">—</strong>
+          </div>
+          <div class="metric">
+            <span class="label-metric">Servo °</span>
+            <strong><span id="servo">—</span>°</strong>
+          </div>
+          <div class="metric">
+            <span class="label-metric">LED Hijau</span>
+            <strong><span id="green" class="chip off">-</span></strong>
+          </div>
+          <div class="metric">
+            <span class="label-metric">LED Merah</span>
+            <strong><span id="red" class="chip off">-</span></strong>
+          </div>
+          <div class="metric">
+            <span class="label-metric">Buzzer</span>
+            <strong><span id="buzzer" class="chip off">-</span></strong>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── HISTORY LOG ── -->
+  <div class="history-panel">
+    <div class="history-header">
+      <h3>📋 Riwayat Kejadian</h3>
+      <button class="btn-clear" onclick="clearLog()">Hapus Riwayat</button>
+    </div>
+    <div id="logList" class="log-list">
+      <div class="log-empty">Belum ada kejadian tercatat.</div>
+    </div>
+  </div>
+
+  <div class="footer">
+    Smart Pintu · ESP32 + PIR + Servo + MQTT + Telegram · Dashboard
+  </div>
+
+<script>
+(function () {
+
+  // ─────────────────────────────────────────
+  // TELEGRAM CONFIG
+  // ─────────────────────────────────────────
+  let tgToken  = localStorage.getItem("tg_token")  || "";
+  let tgChatId = localStorage.getItem("tg_chat_id") || "";
+
+  function updateTgBadge() {
+    const dot   = document.getElementById("tgDot");
+    const label = document.getElementById("tgLabel");
+    if (tgToken && tgChatId) {
+      dot.classList.add("active");
+      label.style.color = "#0ea5e9";
+      label.textContent = "Aktif";
+    } else {
+      dot.classList.remove("active");
+      label.style.color = "#64748b";
+      label.textContent = "Belum diset";
+    }
+  }
+  updateTgBadge();
+
+  window.openTgModal = function () {
+    document.getElementById("inputToken").value  = tgToken;
+    document.getElementById("inputChatId").value = tgChatId;
+    document.getElementById("tgModal").classList.add("open");
+  };
+  window.closeTgModal = function () {
+    document.getElementById("tgModal").classList.remove("open");
+  };
+  window.saveTgConfig = function () {
+    tgToken  = document.getElementById("inputToken").value.trim();
+    tgChatId = document.getElementById("inputChatId").value.trim();
+    localStorage.setItem("tg_token",  tgToken);
+    localStorage.setItem("tg_chat_id", tgChatId);
+    updateTgBadge();
+    closeTgModal();
+    addLog("⚙️", "Konfigurasi Telegram disimpan", false);
+  };
+
+  function sendTelegram(message) {
+    if (!tgToken || !tgChatId) return;
+    const url = `https://api.telegram.org/bot${tgToken}/sendMessage`;
+    fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: tgChatId,
+        text: message,
+        parse_mode: "HTML"
+      })
+    }).catch(() => {}); // silent fail jika tidak ada koneksi
+  }
+
+  window.testTelegram = function () {
+    const tkn  = document.getElementById("inputToken").value.trim();
+    const chat = document.getElementById("inputChatId").value.trim();
+    if (!tkn || !chat) { alert("Isi Token dan Chat ID dulu!"); return; }
+    const url = `https://api.telegram.org/bot${tkn}/sendMessage`;
+    fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chat,
+        text: "✅ <b>Test berhasil!</b>\nDashboard Smart Pintu terhubung ke Telegram.",
+        parse_mode: "HTML"
+      })
+    }).then(r => r.json())
+      .then(d => {
+        if (d.ok) alert("✅ Pesan test berhasil dikirim ke Telegram!");
+        else      alert("❌ Gagal: " + (d.description || "Token/Chat ID salah"));
+      })
+      .catch(() => alert("❌ Tidak bisa terhubung ke Telegram API"));
+  };
+
+  // ─────────────────────────────────────────
+  // HISTORY LOG
+  // ─────────────────────────────────────────
+  const logList = document.getElementById("logList");
+  const logItems = [];
+
+  function formatTime() {
+    const now = new Date();
+    return now.toLocaleTimeString("id-ID", { hour:"2-digit", minute:"2-digit", second:"2-digit" });
+  }
+
+  function addLog(icon, message, sentTg) {
+    if (logItems.length === 0) logList.innerHTML = "";
+    const item = document.createElement("div");
+    item.className = "log-item";
+    item.innerHTML = `
+      <span class="log-time">${formatTime()}</span>
+      <span class="log-icon">${icon}</span>
+      <span class="log-msg">${message}</span>
+      ${sentTg ? '<span class="log-tg">✈️ Telegram terkirim</span>' : ''}
+    `;
+    logList.prepend(item); // terbaru di atas
+    logItems.unshift({ icon, message, sentTg });
+    if (logItems.length > 50) { // max 50 entri
+      logItems.pop();
+      if (logList.lastChild) logList.removeChild(logList.lastChild);
+    }
+  }
+
+  window.clearLog = function () {
+    logItems.length = 0;
+    logList.innerHTML = '<div class="log-empty">Belum ada kejadian tercatat.</div>';
+  };
+
+  // ─────────────────────────────────────────
+  // UI ELEMENTS
+  // ─────────────────────────────────────────
+  const mqttStatus = document.getElementById("mqttStatus");
+  const mqttDot    = document.getElementById("mqttDot");
+  const statusText = document.getElementById("statusText");
+  const statusBox  = document.getElementById("statusBox");
+  const door       = document.getElementById("door");
+  const alertTitle = document.getElementById("alertTitle");
+  const alertDesc  = document.getElementById("alertDesc");
+  const pirEl      = document.getElementById("pir");
+  const servoEl    = document.getElementById("servo");
+  const greenEl    = document.getElementById("green");
+  const redEl      = document.getElementById("red");
+  const buzzerEl   = document.getElementById("buzzer");
+
+  function setChip(el, value, type) {
+    el.innerText = value || '-';
+    el.className = 'chip ' + (type || 'off');
+  }
+
+  // ─────────────────────────────────────────
+  // STATE TRACKING untuk Telegram & Log
+  // ─────────────────────────────────────────
+  let lastStatus = "";
+
+  function updateDashboard(data) {
+    if (!data) return;
+
+    const isSafe    = data.status === "AMAN";
+    const isChanged = data.status !== lastStatus && lastStatus !== "";
+
+    // Update status
+    statusText.innerText = data.status || '—';
+    statusBox.className  = isSafe
+      ? "panel status-panel status-box aman"
+      : "panel status-panel status-box bahaya";
+
+    door.className = isSafe ? "door" : "door danger";
+
+    if (isSafe) {
+      alertTitle.innerText = "✅ Kondisi aman";
+      alertDesc.innerText  = "Tidak ada gerakan. Pintu tertutup, LED hijau aktif, buzzer mati.";
+    } else {
+      alertTitle.innerText = "⚠️ Gerakan terdeteksi!";
+      alertDesc.innerText  = "PIR mendeteksi gerakan. LED merah & buzzer aktif sampai kondisi aman.";
+    }
+
+    pirEl.innerText    = data.pir || '—';
+    servoEl.innerText  = data.servo ?? '—';
+    setChip(greenEl,  data.greenLed || 'OFF', (data.greenLed  === 'ON') ? 'on'  : 'off');
+    setChip(redEl,    data.redLed   || 'OFF', (data.redLed    === 'ON') ? 'red' : 'off');
+    setChip(buzzerEl, data.buzzer   || 'OFF', (data.buzzer    === 'ON') ? 'red' : 'off');
+
+    // ── Log & Telegram saat status BERUBAH ──
+    if (isChanged) {
+      const hasTg = !!(tgToken && tgChatId);
+
+      if (!isSafe) {
+        // MENCURIGAKAN
+        const now = new Date().toLocaleString("id-ID");
+        const msg =
+          `🚨 <b>ALERT: Gerakan Terdeteksi!</b>\n` +
+          `📡 PIR: TERDETEKSI\n` +
+          `🔴 LED Merah: ON\n` +
+          `🔊 Buzzer: ON\n` +
+          `🚪 Servo: 90°\n` +
+          `🕐 Waktu: ${now}`;
+        addLog("🚨", "Gerakan terdeteksi! Servo 90°, LED Merah ON, Buzzer ON", hasTg);
+        if (hasTg) sendTelegram(msg);
+
+      } else {
+        // Kembali AMAN
+        const now = new Date().toLocaleString("id-ID");
+        const msg =
+          `✅ <b>Sistem Kembali AMAN</b>\n` +
+          `📡 PIR: TIDAK ADA\n` +
+          `🟢 LED Hijau: ON\n` +
+          `🔇 Buzzer: OFF\n` +
+          `🚪 Servo: 0°\n` +
+          `🕐 Waktu: ${now}`;
+        addLog("✅", "Sistem kembali AMAN. Servo 0°, LED Hijau ON, Buzzer OFF", hasTg);
+        if (hasTg) sendTelegram(msg);
+      }
+    }
+
+    // Log pertama kali terima data
+    if (lastStatus === "") {
+      addLog("📶", "Koneksi MQTT aktif — data pertama diterima dari ESP32", false);
+    }
+
+    lastStatus = data.status;
+  }
+
+  // ─────────────────────────────────────────
+  // MQTT
+  // ─────────────────────────────────────────
+  const broker = "wss://broker.hivemq.com:8884/mqtt";
+  const topic  = "esp32/pintu/monitoring/cainala76";
+  const client = mqtt.connect(broker);
+
+  client.on("connect", function () {
+    mqttStatus.innerText = "Terhubung";
+    mqttDot.classList.add("online");
+    client.subscribe(topic, err => { if (err) console.warn("subscribe error", err); });
+    addLog("📶", "Terhubung ke broker MQTT HiveMQ", false);
+  });
+
+  client.on("error", function (err) {
+    mqttStatus.innerText = "Error";
+    mqttDot.classList.remove("online");
+    console.error("MQTT error", err);
+  });
+
+  client.on("offline", function () {
+    mqttStatus.innerText = "Offline";
+    mqttDot.classList.remove("online");
+    addLog("⚠️", "Koneksi MQTT terputus (offline)", false);
+  });
+
+  client.on("message", function (t, msg) {
+    try {
+      const data = JSON.parse(msg.toString());
+      updateDashboard(data);
+    } catch (e) { console.warn("Parse error", e); }
+  });
+
+  // Fallback jika 3 detik belum ada data
+  setTimeout(() => {
+    if (statusText.innerText.trim() === "MENUNGGU" || statusText.innerText === '—') {
+      updateDashboard({ status:"AMAN", pir:"TIDAK ADA", servo:0,
+                        greenLed:"ON", redLed:"OFF", buzzer:"OFF" });
+    }
+  }, 3000);
+
+})();
+</script>
+</body>
+</html>
